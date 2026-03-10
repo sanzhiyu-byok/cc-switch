@@ -3,7 +3,7 @@
 //! Handles reading and writing live configuration files for Claude, Codex, and Gemini.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 use toml_edit::{DocumentMut, Item, TableLike};
@@ -973,9 +973,6 @@ impl LiveSnapshot {
                         result.failed_secondary_paths.len()
                     );
                 }
-            }
-                    Ok(())
-                })?;
             }
         }
         Ok(())
