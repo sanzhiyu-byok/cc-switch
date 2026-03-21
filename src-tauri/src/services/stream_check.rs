@@ -12,8 +12,8 @@ use std::time::Instant;
 use crate::app_config::AppType;
 use crate::error::AppError;
 use crate::provider::Provider;
-use crate::proxy::providers::transform::anthropic_to_openai;
 use crate::proxy::providers::copilot_auth;
+use crate::proxy::providers::transform::anthropic_to_openai;
 use crate::proxy::providers::{get_adapter, AuthInfo, AuthStrategy};
 
 /// 健康状态枚举
@@ -198,7 +198,21 @@ impl StreamCheckService {
 
         // 获取 HTTP 客户端：优先使用供应商单独代理配置，否则使用全局客户端
         let proxy_config = provider.meta.as_ref().and_then(|m| m.proxy_config.as_ref());
-        let client = crate::proxy::http_client::get_for_provider(proxy_config);
+        let connection_override = provider
+            .meta
+            .as_ref()
+            .and_then(|m| m.connection_override.as_deref());
+        let effective_base_url = crate::proxy::http_client::apply_connection_override_to_url(
+            &base_url,
+            connection_override,
+        )
+        .map_err(AppError::Message)?;
+        let client = crate::proxy::http_client::get_for_provider_with_override(
+            proxy_config,
+            Some(&effective_base_url),
+            connection_override,
+        )
+        .map_err(AppError::Message)?;
         let request_timeout = std::time::Duration::from_secs(config.timeout_secs);
 
         let model_to_test = Self::resolve_test_model(app_type, provider, config);
@@ -208,7 +222,7 @@ impl StreamCheckService {
             AppType::Claude => {
                 Self::check_claude_stream(
                     &client,
-                    &base_url,
+                    &effective_base_url,
                     &auth,
                     &model_to_test,
                     test_prompt,
@@ -220,7 +234,7 @@ impl StreamCheckService {
             AppType::Codex => {
                 Self::check_codex_stream(
                     &client,
-                    &base_url,
+                    &effective_base_url,
                     &auth,
                     &model_to_test,
                     test_prompt,
@@ -231,7 +245,7 @@ impl StreamCheckService {
             AppType::Gemini => {
                 Self::check_gemini_stream(
                     &client,
-                    &base_url,
+                    &effective_base_url,
                     &auth,
                     &model_to_test,
                     test_prompt,
@@ -365,8 +379,14 @@ impl StreamCheckService {
                 .header("accept-encoding", "identity")
                 .header("user-agent", copilot_auth::COPILOT_USER_AGENT)
                 .header("editor-version", copilot_auth::COPILOT_EDITOR_VERSION)
-                .header("editor-plugin-version", copilot_auth::COPILOT_PLUGIN_VERSION)
-                .header("copilot-integration-id", copilot_auth::COPILOT_INTEGRATION_ID)
+                .header(
+                    "editor-plugin-version",
+                    copilot_auth::COPILOT_PLUGIN_VERSION,
+                )
+                .header(
+                    "copilot-integration-id",
+                    copilot_auth::COPILOT_INTEGRATION_ID,
+                )
                 .header("x-github-api-version", copilot_auth::COPILOT_API_VERSION)
                 .header("openai-intent", "conversation-panel");
         } else if is_openai_chat {
@@ -621,9 +641,31 @@ impl StreamCheckService {
         if e.is_timeout() {
             AppError::Message("Request timeout".to_string())
         } else if e.is_connect() {
-            AppError::Message(format!("Connection failed: {e}"))
+            let text = e.to_string();
+            let lower = text.to_lowercase();
+            if lower.contains("certificate")
+                || lower.contains("tls")
+                || lower.contains("handshake")
+                || lower.contains("hostname")
+                || lower.contains("sni")
+            {
+                AppError::Message("Certificate/SNI mismatch".to_string())
+            } else {
+                AppError::Message(format!("Connection failed: {text}"))
+            }
         } else {
-            AppError::Message(e.to_string())
+            let text = e.to_string();
+            let lower = text.to_lowercase();
+            if lower.contains("certificate")
+                || lower.contains("tls")
+                || lower.contains("handshake")
+                || lower.contains("hostname")
+                || lower.contains("sni")
+            {
+                AppError::Message("Certificate/SNI mismatch".to_string())
+            } else {
+                AppError::Message(text)
+            }
         }
     }
 

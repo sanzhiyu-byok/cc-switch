@@ -844,8 +844,20 @@ impl RequestForwarder {
 
         // 获取 HTTP 客户端：优先使用供应商单独代理配置，否则使用全局客户端
         let proxy_config = provider.meta.as_ref().and_then(|m| m.proxy_config.as_ref());
-        let client = super::http_client::get_for_provider(proxy_config);
-        let mut request = client.post(&url);
+        let connection_override = provider
+            .meta
+            .as_ref()
+            .and_then(|m| m.connection_override.as_deref());
+        let effective_url =
+            super::http_client::apply_connection_override_to_url(&url, connection_override)
+                .map_err(ProxyError::ConfigError)?;
+        let client = super::http_client::get_for_provider_with_override(
+            proxy_config,
+            Some(&effective_url),
+            connection_override,
+        )
+        .map_err(ProxyError::ConfigError)?;
+        let mut request = client.post(&effective_url);
 
         // 只有当 timeout > 0 时才设置请求超时
         // Duration::ZERO 在 reqwest 中表示"立刻超时"而不是"禁用超时"

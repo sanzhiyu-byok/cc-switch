@@ -9,6 +9,7 @@ interface EndpointCandidate {
 
 interface CodexFormFieldsProps {
   providerId?: string;
+  connectionOverride?: string;
   // API Key
   codexApiKey: string;
   onApiKeyChange: (key: string) => void;
@@ -39,6 +40,7 @@ interface CodexFormFieldsProps {
 
 export function CodexFormFields({
   providerId,
+  connectionOverride,
   codexApiKey,
   onApiKeyChange,
   category,
@@ -133,6 +135,7 @@ export function CodexFormFields({
         <EndpointSpeedTest
           appId="codex"
           providerId={providerId}
+          connectionOverride={connectionOverride}
           value={codexBaseUrl}
           onChange={onBaseUrlChange}
           initialEndpoints={speedTestEndpoints}
