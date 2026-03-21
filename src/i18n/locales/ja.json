@@ -2209,6 +2209,26 @@
       "fixer": "コード実装、リファクタリング、テスト、検証"
     }
   },
+  "forwarder": {
+    "title": "ローカルフォワーダー",
+    "running": "転送中",
+    "stopped": "フォワーダー",
+    "panelRunning": "フォワーダー稼働中",
+    "panelStopped": "有効な転送ルートはありません",
+    "routeCount": "{{count}} 件のルート",
+    "refreshStatus": "状態を更新",
+    "refreshRoutes": "ルートを再構築",
+    "copyAll": "全ルートをコピー",
+    "copyCurrent": "このルートをコピー",
+    "empty": "現在有効なローカル転送ルートはありません。",
+    "copiedAll": "すべての転送ルートをコピーしました",
+    "copiedChain": "転送ルートをコピーしました",
+    "copyFailed": "コピーに失敗しました: {{error}}",
+    "refreshed": "フォワーダー状態を更新しました",
+    "refreshFailed": "更新に失敗しました: {{error}}",
+    "recovered": "転送ルートを再構築しました",
+    "recoverFailed": "再構築に失敗しました: {{error}}"
+  },
   "openclawConfig": {
     "defaultModel": {
       "title": "デフォルトモデル",

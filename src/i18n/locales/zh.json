@@ -2209,6 +2209,26 @@
       "fixer": "代码实现、重构、测试、验证"
     }
   },
+  "forwarder": {
+    "title": "本地转发器",
+    "running": "转发中",
+    "stopped": "转发器",
+    "panelRunning": "转发器运行中",
+    "panelStopped": "暂无转发链路",
+    "routeCount": "{{count}} 条链路",
+    "refreshStatus": "刷新状态",
+    "refreshRoutes": "重建链路",
+    "copyAll": "复制全部链路",
+    "copyCurrent": "复制此链路",
+    "empty": "当前没有生效的本地转发链路。",
+    "copiedAll": "已复制全部转发链路",
+    "copiedChain": "已复制转发链路",
+    "copyFailed": "复制失败: {{error}}",
+    "refreshed": "转发器状态已刷新",
+    "refreshFailed": "刷新失败: {{error}}",
+    "recovered": "转发链路已重建",
+    "recoverFailed": "重建失败: {{error}}"
+  },
   "openclawConfig": {
     "defaultModel": {
       "title": "默认模型",

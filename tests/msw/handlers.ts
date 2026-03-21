@@ -302,6 +302,22 @@ export const handlers = [
 
   http.post(`${TAURI_ENDPOINT}/is_live_takeover_active`, () => success(false)),
 
+  // Forwarder status
+  http.post(`${TAURI_ENDPOINT}/get_forwarder_status`, () =>
+    success({
+      running: false,
+      routeCount: 0,
+      routes: [],
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/refresh_forwarder_routes`, () =>
+    success({
+      running: false,
+      routeCount: 0,
+      routes: [],
+    }),
+  ),
+
   // Failover / circuit breaker defaults
   http.post(`${TAURI_ENDPOINT}/get_failover_queue`, () => success([])),
   http.post(`${TAURI_ENDPOINT}/get_available_providers_for_failover`, () =>

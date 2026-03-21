@@ -9,6 +9,7 @@ mod config;
 mod database;
 mod deeplink;
 mod error;
+mod forwarder;
 mod gemini_config;
 mod gemini_mcp;
 mod init_status;
@@ -763,6 +764,12 @@ pub fn run() {
                 // 检查 settings 表中的代理状态，自动恢复代理服务
                 restore_proxy_state_on_startup(&state).await;
 
+                // 恢复当前生效 provider 的 forwarder 链路（仅针对配置了 connectionOverride 的 provider）
+                if let Err(e) = crate::services::provider::ProviderService::restore_forwarder_routes_on_startup(&state)
+                {
+                    log::warn!("启动恢复 Forwarder 链路失败: {e}");
+                }
+
                 // Periodic backup check (on startup)
                 if let Err(e) = state.db.periodic_backup_if_needed() {
                     log::warn!("Periodic backup failed on startup: {e}");
@@ -975,6 +982,9 @@ pub fn run() {
             commands::is_proxy_running,
             commands::is_live_takeover_active,
             commands::switch_proxy_provider,
+            // Local forwarder status and recovery
+            commands::get_forwarder_status,
+            commands::refresh_forwarder_routes,
             // Proxy failover commands
             commands::get_provider_health,
             commands::reset_circuit_breaker,
