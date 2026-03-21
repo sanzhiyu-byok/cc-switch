@@ -51,7 +51,6 @@ import { UpdateBadge } from "@/components/UpdateBadge";
 import { EnvWarningBanner } from "@/components/env/EnvWarningBanner";
 import { ProxyToggle } from "@/components/proxy/ProxyToggle";
 import { FailoverToggle } from "@/components/proxy/FailoverToggle";
-import ForwarderStatusPopover from "@/components/forwarder/ForwarderStatusPopover";
 import UsageScriptModal from "@/components/UsageScriptModal";
 import UnifiedMcpPanel from "@/components/mcp/UnifiedMcpPanel";
 import PromptPanel from "@/components/prompts/PromptPanel";
@@ -992,14 +991,6 @@ function App() {
                   )}
                 </div>
               )}
-            {currentView === "providers" && (
-              <div
-                className="flex shrink-0 items-center"
-                style={{ WebkitAppRegion: "no-drag" } as any}
-              >
-                <ForwarderStatusPopover />
-              </div>
-            )}
             <div
               ref={toolbarRef}
               className="flex flex-1 min-w-0 overflow-x-hidden items-center"

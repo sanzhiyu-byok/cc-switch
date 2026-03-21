@@ -141,15 +141,6 @@ impl ProviderService {
         }
     }
 
-    fn has_connection_override(provider: &Provider) -> bool {
-        provider
-            .meta
-            .as_ref()
-            .and_then(|meta| meta.connection_override.as_deref())
-            .map(str::trim)
-            .is_some_and(|value| !value.is_empty())
-    }
-
     /// List all providers for an app type
     pub fn list(
         state: &AppState,
@@ -317,7 +308,6 @@ impl ProviderService {
                             .is_omo_provider_current(app_type.as_str(), id, "omo")?;
 
                     state.db.delete_provider(app_type.as_str(), id)?;
-                    crate::forwarder::remove_route(app_type.as_str(), id);
                     if was_current {
                         crate::services::OmoService::delete_config_file(
                             &crate::services::omo::STANDARD,
@@ -333,7 +323,6 @@ impl ProviderService {
                             .is_omo_provider_current(app_type.as_str(), id, "omo-slim")?;
 
                     state.db.delete_provider(app_type.as_str(), id)?;
-                    crate::forwarder::remove_route(app_type.as_str(), id);
                     if was_current {
                         crate::services::OmoService::delete_config_file(
                             &crate::services::omo::SLIM,
@@ -344,7 +333,6 @@ impl ProviderService {
             }
             // Remove from database
             state.db.delete_provider(app_type.as_str(), id)?;
-            crate::forwarder::remove_route(app_type.as_str(), id);
             // Also remove from live config
             match app_type {
                 AppType::OpenCode => remove_opencode_provider_from_live(id)?,
@@ -364,9 +352,7 @@ impl ProviderService {
             ));
         }
 
-        state.db.delete_provider(app_type.as_str(), id)?;
-        crate::forwarder::remove_route(app_type.as_str(), id);
-        Ok(())
+        state.db.delete_provider(app_type.as_str(), id)
     }
 
     /// Remove provider from live config only (for additive mode apps like OpenCode, OpenClaw)
@@ -436,7 +422,6 @@ impl ProviderService {
                 )));
             }
         }
-        crate::forwarder::remove_route(app_type.as_str(), id);
         Ok(())
     }
 
@@ -494,10 +479,6 @@ impl ProviderService {
                 app_type.as_str(),
                 id
             );
-            let previous_current =
-                crate::settings::get_effective_current_provider(&state.db, &app_type)
-                    .ok()
-                    .flatten();
 
             // 获取新供应商的完整配置（用于更新备份）
             let provider = providers
@@ -525,12 +506,6 @@ impl ProviderService {
                     log::warn!("清理 Claude Live 模型字段失败（不影响切换结果）: {e}");
                 }
             }
-
-            // 接管模式不依赖 forwarder，切换时清理旧链路，避免状态栏中残留脏映射。
-            if let Some(previous_current) = previous_current.as_deref() {
-                crate::forwarder::remove_route(app_type.as_str(), previous_current);
-            }
-            crate::forwarder::remove_route(app_type.as_str(), id);
 
             // Note: No Live config write, no MCP sync
             // The proxy server will route requests to the new provider via is_current
@@ -591,34 +566,23 @@ impl ProviderService {
                     // Only backfill when switching to a different provider
                     if let Ok(live_config) = read_live_settings(app_type.clone()) {
                         if let Some(mut current_provider) = providers.get(&current_id).cloned() {
-                            // Forwarder override providers write localhost base_url into live config.
-                            // Backfilling from live would incorrectly persist localhost into provider storage.
-                            if Self::has_connection_override(&current_provider) {
-                                log::info!(
-                                    "跳过 backfill（{} provider '{}' 启用了 connection override）",
-                                    app_type.as_str(),
-                                    current_id
+                            current_provider.settings_config =
+                                strip_common_config_from_live_settings(
+                                    state.db.as_ref(),
+                                    &app_type,
+                                    &current_provider,
+                                    live_config,
                                 );
-                            } else {
-                                current_provider.settings_config =
-                                    strip_common_config_from_live_settings(
-                                        state.db.as_ref(),
-                                        &app_type,
-                                        &current_provider,
-                                        live_config,
-                                    );
-                                if let Err(e) =
-                                    state.db.save_provider(app_type.as_str(), &current_provider)
-                                {
-                                    log::warn!("Backfill failed: {e}");
-                                    result
-                                        .warnings
-                                        .push(format!("backfill_failed:{current_id}"));
-                                }
+                            if let Err(e) =
+                                state.db.save_provider(app_type.as_str(), &current_provider)
+                            {
+                                log::warn!("Backfill failed: {e}");
+                                result
+                                    .warnings
+                                    .push(format!("backfill_failed:{current_id}"));
                             }
                         }
                     }
-                    crate::forwarder::remove_route(app_type.as_str(), &current_id);
                 }
             }
         }
@@ -691,56 +655,6 @@ impl ProviderService {
         }
 
         sync_current_provider_for_app_to_live(state, &app_type)
-    }
-
-    pub fn restore_forwarder_routes_on_startup(state: &AppState) -> Result<(), AppError> {
-        for app_type in AppType::all() {
-            if !app_type.is_additive_mode() {
-                let takeover_enabled = futures::executor::block_on(
-                    state.db.get_proxy_config_for_app(app_type.as_str()),
-                )
-                .map(|config| config.enabled)
-                .unwrap_or(false);
-                if takeover_enabled {
-                    continue;
-                }
-            }
-
-            let providers = state.db.get_all_providers(app_type.as_str())?;
-
-            if app_type.is_additive_mode() {
-                for provider in providers.values() {
-                    if Self::has_connection_override(provider) {
-                        write_live_with_common_config(state.db.as_ref(), &app_type, provider)?;
-                    } else {
-                        crate::forwarder::remove_route(app_type.as_str(), &provider.id);
-                    }
-                }
-                continue;
-            }
-
-            let Some(current_id) =
-                crate::settings::get_effective_current_provider(&state.db, &app_type)?
-            else {
-                continue;
-            };
-
-            for provider_id in providers.keys() {
-                if provider_id != &current_id {
-                    crate::forwarder::remove_route(app_type.as_str(), provider_id);
-                }
-            }
-
-            if let Some(provider) = providers.get(&current_id) {
-                if Self::has_connection_override(provider) {
-                    write_live_with_common_config(state.db.as_ref(), &app_type, provider)?;
-                } else {
-                    crate::forwarder::remove_route(app_type.as_str(), &current_id);
-                }
-            }
-        }
-
-        Ok(())
     }
 
     pub fn migrate_legacy_common_config_usage(

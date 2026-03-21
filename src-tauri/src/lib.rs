@@ -9,7 +9,6 @@ mod config;
 mod database;
 mod deeplink;
 mod error;
-mod forwarder;
 mod gemini_config;
 mod gemini_mcp;
 mod init_status;
@@ -55,36 +54,12 @@ pub use store::AppState;
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
-use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::Arc;
 #[cfg(target_os = "macos")]
 use tauri::image::Image;
 use tauri::tray::{TrayIconBuilder, TrayIconEvent};
 use tauri::RunEvent;
 use tauri::{Emitter, Manager};
-
-const TRAY_REFRESH_THROTTLE_MS: i64 = 1200;
-
-fn now_epoch_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
-}
-
-fn should_refresh_tray_menu() -> bool {
-    static LAST_REFRESH_MS: OnceLock<Mutex<i64>> = OnceLock::new();
-    let mut last = LAST_REFRESH_MS
-        .get_or_init(|| Mutex::new(0))
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    let now = now_epoch_ms();
-    if now - *last < TRAY_REFRESH_THROTTLE_MS {
-        return false;
-    }
-    *last = now;
-    true
-}
 
 fn redact_url_for_log(url_str: &str) -> String {
     match url::Url::parse(url_str) {
@@ -184,9 +159,6 @@ async fn update_tray_menu(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
 ) -> Result<bool, String> {
-    if !should_refresh_tray_menu() {
-        return Ok(true);
-    }
     match tray::create_tray_menu(&app, state.inner()) {
         Ok(new_menu) => {
             if let Some(tray) = app.tray_by_id("main") {
@@ -700,7 +672,6 @@ pub fn run() {
             );
             // 将同一个实例注入到全局状态，避免重复创建导致的不一致
             app.manage(app_state);
-            crate::tray::start_forwarder_tray_updater(app.handle().clone());
 
             // 从数据库加载日志配置并应用
             {
@@ -791,12 +762,6 @@ pub fn run() {
 
                 // 检查 settings 表中的代理状态，自动恢复代理服务
                 restore_proxy_state_on_startup(&state).await;
-
-                // 恢复当前生效 provider 的 forwarder 链路（仅针对配置了 connectionOverride 的 provider）
-                if let Err(e) = crate::services::provider::ProviderService::restore_forwarder_routes_on_startup(&state)
-                {
-                    log::warn!("启动恢复 Forwarder 链路失败: {e}");
-                }
 
                 // Periodic backup check (on startup)
                 if let Err(e) = state.db.periodic_backup_if_needed() {
@@ -1010,9 +975,6 @@ pub fn run() {
             commands::is_proxy_running,
             commands::is_live_takeover_active,
             commands::switch_proxy_provider,
-            // Local forwarder status and recovery
-            commands::get_forwarder_status,
-            commands::refresh_forwarder_routes,
             // Proxy failover commands
             commands::get_provider_health,
             commands::reset_circuit_breaker,

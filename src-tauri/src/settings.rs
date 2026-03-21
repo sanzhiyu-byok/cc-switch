@@ -18,17 +18,6 @@ pub struct CustomEndpoint {
     pub last_used: Option<i64>,
 }
 
-/// 本地 Forwarder 路由持久化记录
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct ForwarderRouteRecord {
-    pub app_type: String,
-    pub provider_id: String,
-    pub local_port: u16,
-    pub upstream_base_url: String,
-    pub connection_override: String,
-}
-
 fn default_true() -> bool {
     true
 }
@@ -280,9 +269,6 @@ pub struct AppSettings {
     /// - Linux: "gnome-terminal" | "konsole" | "xfce4-terminal" | "alacritty" | "kitty" | "ghostty"
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preferred_terminal: Option<String>,
-    /// 本地 forwarder 路由持久化记录
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub forwarder_routes: Vec<ForwarderRouteRecord>,
 }
 
 fn default_show_in_tray() -> bool {
@@ -326,7 +312,6 @@ impl Default for AppSettings {
             backup_interval_hours: None,
             backup_retain_count: None,
             preferred_terminal: None,
-            forwarder_routes: Vec::new(),
         }
     }
 }
@@ -610,35 +595,6 @@ pub fn set_current_provider(app_type: &AppType, id: Option<&str>) -> Result<(), 
     }
 
     update_settings(settings)
-}
-
-pub fn get_forwarder_routes() -> Vec<ForwarderRouteRecord> {
-    settings_store()
-        .read()
-        .map(|s| s.forwarder_routes.clone())
-        .unwrap_or_default()
-}
-
-pub fn upsert_forwarder_route(route: ForwarderRouteRecord) -> Result<(), AppError> {
-    mutate_settings(|settings| {
-        if let Some(existing) = settings
-            .forwarder_routes
-            .iter_mut()
-            .find(|r| r.app_type == route.app_type && r.provider_id == route.provider_id)
-        {
-            *existing = route.clone();
-        } else {
-            settings.forwarder_routes.push(route.clone());
-        }
-    })
-}
-
-pub fn remove_forwarder_route(app_type: &str, provider_id: &str) -> Result<(), AppError> {
-    mutate_settings(|settings| {
-        settings
-            .forwarder_routes
-            .retain(|r| !(r.app_type == app_type && r.provider_id == provider_id));
-    })
 }
 
 /// 获取有效的当前供应商 ID（验证存在性）

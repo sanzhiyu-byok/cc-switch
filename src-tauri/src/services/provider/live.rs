@@ -495,8 +495,6 @@ pub(crate) fn write_live_with_common_config(
     let mut effective_provider = provider.clone();
     effective_provider.settings_config =
         build_effective_settings_with_common_config(db, app_type, provider)?;
-    crate::forwarder::apply_to_provider(app_type, &mut effective_provider)
-        .map_err(|e| AppError::Message(format!("Forwarder 链路创建失败: {e}")))?;
 
     write_live_snapshot(app_type, &effective_provider)
 }
@@ -669,7 +667,11 @@ pub(crate) fn write_live_snapshot(app_type: &AppType, provider: &Provider) -> Re
             let config_str = obj.get("config").and_then(|v| v.as_str()).ok_or_else(|| {
                 AppError::Config("Codex 供应商配置缺少 'config' 字段或不是字符串".to_string())
             })?;
-            crate::codex_config::write_codex_live_atomic(auth, Some(config_str))?;
+
+            let auth_path = get_codex_auth_path();
+            write_json_file(&auth_path, auth)?;
+            let config_path = get_codex_config_path();
+            std::fs::write(&config_path, config_str).map_err(|e| AppError::io(&config_path, e))?;
         }
         AppType::Gemini => {
             // Delegate to write_gemini_live which handles env file writing correctly

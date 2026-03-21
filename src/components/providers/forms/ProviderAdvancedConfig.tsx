@@ -190,7 +190,7 @@ export function ProviderAdvancedConfig({
           <p className="text-xs text-muted-foreground">
             {t("providerAdvanced.connectionOverrideHint", {
               defaultValue:
-                "仅改变 TCP/TLS 连接目标地址，TLS SNI 与 HTTP Host 仍保持 API URL 的原始域名语义。",
+                "仅改变 TCP/TLS 连接目标地址，TLS SNI 与 HTTP Host 仍保持 API URL 的原始域名语义。需先启动内置代理并为当前应用启用接管后才会生效。",
             })}
           </p>
           {connectionOverrideError ? (

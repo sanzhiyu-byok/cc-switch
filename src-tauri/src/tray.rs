@@ -2,19 +2,12 @@
 //!
 //! 负责系统托盘图标和菜单的创建、更新和事件处理。
 
-use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
-
 use tauri::menu::{CheckMenuItem, Menu, MenuBuilder, MenuItem};
 use tauri::{Emitter, Manager};
 
 use crate::app_config::AppType;
 use crate::error::AppError;
-use crate::forwarder::{ForwarderStatus, ForwarderTokenUsage};
 use crate::store::AppState;
-
-const FORWARDER_INFO_PREFIX: &str = "forwarder_info_";
-const FORWARDER_REFRESH_INTERVAL_SECS: u64 = 10;
 
 /// 托盘菜单文本（国际化）
 #[derive(Clone, Copy)]
@@ -23,8 +16,6 @@ pub struct TrayTexts {
     pub no_provider_hint: &'static str,
     pub quit: &'static str,
     pub _auto_label: &'static str,
-    pub forwarder_label: &'static str,
-    pub forwarder_stopped: &'static str,
 }
 
 impl TrayTexts {
@@ -35,8 +26,6 @@ impl TrayTexts {
                 no_provider_hint: "  (No providers yet, please add them from the main window)",
                 quit: "Quit",
                 _auto_label: "Auto (Failover)",
-                forwarder_label: "Forwarder",
-                forwarder_stopped: "  Stopped",
             },
             "ja" => Self {
                 show_main: "メインウィンドウを開く",
@@ -44,16 +33,12 @@ impl TrayTexts {
                     "  (プロバイダーがまだありません。メイン画面から追加してください)",
                 quit: "終了",
                 _auto_label: "自動 (フェイルオーバー)",
-                forwarder_label: "フォワーダー",
-                forwarder_stopped: "  停止",
             },
             _ => Self {
                 show_main: "打开主界面",
                 no_provider_hint: "  (无供应商，请在主界面添加)",
                 quit: "退出",
                 _auto_label: "自动 (故障转移)",
-                forwarder_label: "转发器",
-                forwarder_stopped: "  未运行",
             },
         }
     }
@@ -98,370 +83,6 @@ pub const TRAY_SECTIONS: [TrayAppSection; 3] = [
         log_name: "Gemini",
     },
 ];
-
-fn app_name_for_tray(app_type: &str) -> &'static str {
-    match app_type {
-        "claude" => "Claude",
-        "codex" => "Codex",
-        "gemini" => "Gemini",
-        "opencode" => "OpenCode",
-        "openclaw" => "OpenClaw",
-        _ => "Unknown",
-    }
-}
-
-fn format_bytes_compact(bytes: u64) -> String {
-    let value = bytes as f64;
-    if value <= 0.0 {
-        return "0B".to_string();
-    }
-
-    let units = ["B", "KB", "MB", "GB", "TB"];
-    let mut scaled = value;
-    let mut idx = 0usize;
-    while scaled >= 1024.0 && idx < units.len() - 1 {
-        scaled /= 1024.0;
-        idx += 1;
-    }
-
-    if idx == 0 {
-        format!("{:.0}{}", scaled, units[idx])
-    } else if scaled >= 10.0 {
-        format!("{:.0}{}", scaled, units[idx])
-    } else {
-        format!("{:.1}{}", scaled, units[idx])
-    }
-}
-
-fn format_token_compact(tokens: u64) -> String {
-    if tokens >= 10_000 {
-        format!("{:.2}W TK", tokens as f64 / 10_000.0)
-    } else if tokens >= 1_000 {
-        format!("{:.2}K TK", tokens as f64 / 1_000.0)
-    } else {
-        format!("{tokens} TK")
-    }
-}
-
-#[derive(Debug, Clone, Default)]
-struct AppForwarderSummary {
-    app_key: String,
-    upload_bytes: u64,
-    download_bytes: u64,
-    output_tokens: Option<u64>,
-    input_tokens: Option<u64>,
-}
-
-fn merge_token_usage_into_summary(summary: &mut AppForwarderSummary, usage: &ForwarderTokenUsage) {
-    summary.output_tokens = Some(
-        summary
-            .output_tokens
-            .unwrap_or(0)
-            .saturating_add(usage.output_tokens),
-    );
-    summary.input_tokens = Some(
-        summary
-            .input_tokens
-            .unwrap_or(0)
-            .saturating_add(usage.input_tokens),
-    );
-}
-
-fn build_forwarder_app_summaries(status: &ForwarderStatus) -> Vec<AppForwarderSummary> {
-    if !status.running || status.routes.is_empty() {
-        return Vec::new();
-    }
-
-    let mut grouped: std::collections::BTreeMap<String, AppForwarderSummary> =
-        std::collections::BTreeMap::new();
-    for route in &status.routes {
-        let entry = grouped
-            .entry(route.app_type.clone())
-            .or_insert_with(|| AppForwarderSummary {
-                app_key: route.app_type.clone(),
-                ..AppForwarderSummary::default()
-            });
-
-        entry.upload_bytes = entry.upload_bytes.saturating_add(route.total_upload_bytes);
-        entry.download_bytes = entry
-            .download_bytes
-            .saturating_add(route.total_download_bytes);
-
-        if let Some(usage) = &route.token_usage {
-            merge_token_usage_into_summary(entry, usage);
-        }
-    }
-
-    let mut summaries: Vec<AppForwarderSummary> = grouped.into_values().collect();
-    summaries.sort_by(|a, b| app_name_for_tray(&a.app_key).cmp(app_name_for_tray(&b.app_key)));
-    summaries
-}
-
-fn app_out_line(summary: &AppForwarderSummary) -> String {
-    let token = summary
-        .output_tokens
-        .map(format_token_compact)
-        .unwrap_or_else(|| "-- TK".to_string());
-    format!(
-        "     OUT: {}  {}",
-        format_bytes_compact(summary.upload_bytes),
-        token
-    )
-}
-
-fn app_in_line(summary: &AppForwarderSummary) -> String {
-    let token = summary
-        .input_tokens
-        .map(format_token_compact)
-        .unwrap_or_else(|| "-- TK".to_string());
-    format!(
-        "     IN: {}  {}",
-        format_bytes_compact(summary.download_bytes),
-        token
-    )
-}
-
-fn handle_forwarder_info_event(event_id: &str) -> bool {
-    event_id.starts_with(FORWARDER_INFO_PREFIX)
-}
-
-fn tray_menu_cache() -> &'static Mutex<Option<Menu<tauri::Wry>>> {
-    static CACHE: OnceLock<Mutex<Option<Menu<tauri::Wry>>>> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(None))
-}
-
-fn cache_tray_menu(menu: &Menu<tauri::Wry>) {
-    let mut guard = tray_menu_cache().lock().unwrap_or_else(|e| e.into_inner());
-    *guard = Some(menu.clone());
-}
-
-fn get_cached_tray_menu() -> Option<Menu<tauri::Wry>> {
-    let guard = tray_menu_cache().lock().unwrap_or_else(|e| e.into_inner());
-    guard.clone()
-}
-
-fn get_text_menu_item(menu: &Menu<tauri::Wry>, id: &str) -> Option<MenuItem<tauri::Wry>> {
-    menu.get(id).and_then(|item| item.as_menuitem().cloned())
-}
-
-fn set_menu_item_text_enabled(
-    menu: &Menu<tauri::Wry>,
-    id: &str,
-    text: &str,
-    enabled: bool,
-) -> bool {
-    let Some(item) = get_text_menu_item(menu, id) else {
-        return false;
-    };
-    item.set_text(text).is_ok() && item.set_enabled(enabled).is_ok()
-}
-
-fn count_forwarder_info_rows(menu: &Menu<tauri::Wry>) -> Option<usize> {
-    let mut idx = 0usize;
-    loop {
-        let app_exists = menu
-            .get(&format!("{FORWARDER_INFO_PREFIX}app_{idx}"))
-            .is_some();
-        let out_exists = menu
-            .get(&format!("{FORWARDER_INFO_PREFIX}out_{idx}"))
-            .is_some();
-        let in_exists = menu
-            .get(&format!("{FORWARDER_INFO_PREFIX}in_{idx}"))
-            .is_some();
-
-        if app_exists || out_exists || in_exists {
-            if app_exists && out_exists && in_exists {
-                idx += 1;
-                continue;
-            }
-            return None;
-        }
-        return Some(idx);
-    }
-}
-
-fn try_refresh_forwarder_section_in_place(
-    status: &ForwarderStatus,
-    tray_texts: &TrayTexts,
-) -> bool {
-    let Some(menu) = get_cached_tray_menu() else {
-        return false;
-    };
-
-    if !set_menu_item_text_enabled(&menu, "forwarder_header", tray_texts.forwarder_label, false) {
-        return false;
-    }
-
-    let summaries = build_forwarder_app_summaries(status);
-    if !status.running || summaries.is_empty() {
-        let Some(existing_rows) = count_forwarder_info_rows(&menu) else {
-            return false;
-        };
-        if existing_rows != 0 {
-            return false;
-        }
-        return set_menu_item_text_enabled(
-            &menu,
-            "forwarder_detail",
-            tray_texts.forwarder_stopped,
-            false,
-        );
-    }
-
-    if menu.get("forwarder_detail").is_some() {
-        return false;
-    }
-
-    let Some(existing_rows) = count_forwarder_info_rows(&menu) else {
-        return false;
-    };
-    if existing_rows != summaries.len() {
-        return false;
-    }
-
-    for (idx, summary) in summaries.iter().enumerate() {
-        if !set_menu_item_text_enabled(
-            &menu,
-            &format!("{FORWARDER_INFO_PREFIX}app_{idx}"),
-            &format!("  {}", app_name_for_tray(&summary.app_key)),
-            false,
-        ) {
-            return false;
-        }
-        if !set_menu_item_text_enabled(
-            &menu,
-            &format!("{FORWARDER_INFO_PREFIX}out_{idx}"),
-            &app_out_line(summary),
-            false,
-        ) {
-            return false;
-        }
-        if !set_menu_item_text_enabled(
-            &menu,
-            &format!("{FORWARDER_INFO_PREFIX}in_{idx}"),
-            &app_in_line(summary),
-            false,
-        ) {
-            return false;
-        }
-    }
-
-    true
-}
-
-pub fn refresh_forwarder_tray_section(app: &tauri::AppHandle) {
-    let app_settings = crate::settings::get_settings();
-    let tray_texts = TrayTexts::from_language(app_settings.language.as_deref().unwrap_or("zh"));
-    let status = crate::forwarder::get_status();
-
-    if try_refresh_forwarder_section_in_place(&status, &tray_texts) {
-        return;
-    }
-
-    if let Some(app_state) = app.try_state::<AppState>() {
-        if let Ok(new_menu) = create_tray_menu(app, app_state.inner()) {
-            if let Some(tray) = app.tray_by_id("main") {
-                let _ = tray.set_menu(Some(new_menu));
-            }
-        }
-    }
-}
-
-pub fn start_forwarder_tray_updater(app: tauri::AppHandle) {
-    static STARTED: OnceLock<()> = OnceLock::new();
-    if STARTED.set(()).is_err() {
-        return;
-    }
-
-    tauri::async_runtime::spawn(async move {
-        let mut ticker =
-            tokio::time::interval(Duration::from_secs(FORWARDER_REFRESH_INTERVAL_SECS));
-        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        ticker.tick().await;
-
-        loop {
-            ticker.tick().await;
-            refresh_forwarder_tray_section(&app);
-        }
-    });
-}
-
-fn append_forwarder_section<'a>(
-    app: &'a tauri::AppHandle,
-    mut menu_builder: MenuBuilder<'a, tauri::Wry, tauri::AppHandle<tauri::Wry>>,
-    tray_texts: &TrayTexts,
-) -> Result<MenuBuilder<'a, tauri::Wry, tauri::AppHandle<tauri::Wry>>, AppError> {
-    let status = crate::forwarder::get_status();
-
-    let header = MenuItem::with_id(
-        app,
-        "forwarder_header",
-        tray_texts.forwarder_label,
-        false,
-        None::<&str>,
-    )
-    .map_err(|e| AppError::Message(format!("创建 Forwarder 标题失败: {e}")))?;
-    menu_builder = menu_builder.item(&header);
-
-    if !status.running {
-        let detail = MenuItem::with_id(
-            app,
-            "forwarder_detail",
-            tray_texts.forwarder_stopped,
-            false,
-            None::<&str>,
-        )
-        .map_err(|e| AppError::Message(format!("创建 Forwarder 状态失败: {e}")))?;
-        return Ok(menu_builder.item(&detail).separator());
-    }
-
-    let summaries = build_forwarder_app_summaries(&status);
-    if summaries.is_empty() {
-        let detail = MenuItem::with_id(
-            app,
-            "forwarder_detail",
-            tray_texts.forwarder_stopped,
-            false,
-            None::<&str>,
-        )
-        .map_err(|e| AppError::Message(format!("创建 Forwarder 状态失败: {e}")))?;
-        return Ok(menu_builder.item(&detail).separator());
-    }
-
-    for (idx, summary) in summaries.iter().enumerate() {
-        let app_item = MenuItem::with_id(
-            app,
-            format!("{FORWARDER_INFO_PREFIX}app_{idx}"),
-            format!("  {}", app_name_for_tray(&summary.app_key)),
-            false,
-            None::<&str>,
-        )
-        .map_err(|e| AppError::Message(format!("创建 Forwarder 应用项失败: {e}")))?;
-        menu_builder = menu_builder.item(&app_item);
-
-        let out_item = MenuItem::with_id(
-            app,
-            format!("{FORWARDER_INFO_PREFIX}out_{idx}"),
-            app_out_line(summary),
-            false,
-            None::<&str>,
-        )
-        .map_err(|e| AppError::Message(format!("创建 Forwarder OUT 指标失败: {e}")))?;
-        menu_builder = menu_builder.item(&out_item);
-
-        let in_item = MenuItem::with_id(
-            app,
-            format!("{FORWARDER_INFO_PREFIX}in_{idx}"),
-            app_in_line(summary),
-            false,
-            None::<&str>,
-        )
-        .map_err(|e| AppError::Message(format!("创建 Forwarder IN 指标失败: {e}")))?;
-        menu_builder = menu_builder.item(&in_item);
-    }
-
-    Ok(menu_builder.separator())
-}
 
 /// 添加供应商分区到菜单
 fn append_provider_section<'a>(
@@ -726,7 +347,6 @@ pub fn create_tray_menu(
         MenuItem::with_id(app, "show_main", tray_texts.show_main, true, None::<&str>)
             .map_err(|e| AppError::Message(format!("创建打开主界面菜单失败: {e}")))?;
     menu_builder = menu_builder.item(&show_main_item).separator();
-    menu_builder = append_forwarder_section(app, menu_builder, &tray_texts)?;
 
     // 直接添加所有供应商到主菜单（扁平化结构，更简单可靠）
     // Only add visible app sections
@@ -768,11 +388,9 @@ pub fn create_tray_menu(
 
     menu_builder = menu_builder.item(&quit_item);
 
-    let menu = menu_builder
+    menu_builder
         .build()
-        .map_err(|e| AppError::Message(format!("构建菜单失败: {e}")))?;
-    cache_tray_menu(&menu);
-    Ok(menu)
+        .map_err(|e| AppError::Message(format!("构建菜单失败: {e}")))
 }
 
 #[cfg(target_os = "macos")]
@@ -822,145 +440,7 @@ pub fn handle_tray_menu_event(app: &tauri::AppHandle, event_id: &str) {
             if handle_provider_tray_event(app, event_id) {
                 return;
             }
-            if handle_forwarder_info_event(event_id) {
-                return;
-            }
             log::warn!("未处理的菜单事件: {event_id}");
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::forwarder::{ForwarderRouteStatus, ForwarderTokenStatus, ForwarderTokenUsage};
-
-    fn mock_forwarder_status() -> ForwarderStatus {
-        ForwarderStatus {
-            running: true,
-            route_count: 2,
-            routes: vec![
-                ForwarderRouteStatus {
-                    app_type: "codex".to_string(),
-                    provider_id: "provider-1".to_string(),
-                    local_port: 56101,
-                    local_url: "http://localhost:56101".to_string(),
-                    upstream_base_url: "https://example.com/v1".to_string(),
-                    connection_override: "127.0.0.1:8080".to_string(),
-                    chain: "http://localhost:56101 -> https://example.com/v1".to_string(),
-                    request_count: 3,
-                    total_upload_bytes: 1200,
-                    total_download_bytes: 3400,
-                    upload_bps: 20.0,
-                    download_bps: 40.0,
-                    started_at_ms: 1,
-                    last_active_at_ms: Some(2),
-                    token_status: ForwarderTokenStatus::Available,
-                    token_usage: Some(ForwarderTokenUsage {
-                        input_tokens: 100,
-                        output_tokens: 50,
-                        cache_read_tokens: 10,
-                        cache_creation_tokens: 0,
-                    }),
-                },
-                ForwarderRouteStatus {
-                    app_type: "claude".to_string(),
-                    provider_id: "provider-2".to_string(),
-                    local_port: 56102,
-                    local_url: "http://localhost:56102".to_string(),
-                    upstream_base_url: "https://api.anthropic.com/v1".to_string(),
-                    connection_override: "127.0.0.1:8081".to_string(),
-                    chain: "http://localhost:56102 -> https://api.anthropic.com/v1".to_string(),
-                    request_count: 2,
-                    total_upload_bytes: 100 * 1024,
-                    total_download_bytes: 4500 * 1024,
-                    upload_bps: 0.0,
-                    download_bps: 0.0,
-                    started_at_ms: 1,
-                    last_active_at_ms: Some(2),
-                    token_status: ForwarderTokenStatus::Available,
-                    token_usage: Some(ForwarderTokenUsage {
-                        input_tokens: 25_600,
-                        output_tokens: 1_420,
-                        cache_read_tokens: 0,
-                        cache_creation_tokens: 0,
-                    }),
-                },
-            ],
-            active_apps: vec!["codex".to_string(), "claude".to_string()],
-            total_request_count: 5,
-            total_upload_bytes: 1200 + 100 * 1024,
-            total_download_bytes: 3400 + 4500 * 1024,
-            upload_bps: 20.0,
-            download_bps: 40.0,
-            started_at_ms: Some(1),
-            token_status: ForwarderTokenStatus::Available,
-            token_usage: Some(ForwarderTokenUsage {
-                input_tokens: 25_700,
-                output_tokens: 1_470,
-                cache_read_tokens: 10,
-                cache_creation_tokens: 0,
-            }),
-        }
-    }
-
-    #[test]
-    fn format_token_compact_uses_k_and_w() {
-        assert_eq!(format_token_compact(1420), "1.42K TK");
-        assert_eq!(format_token_compact(25_600), "2.56W TK");
-    }
-
-    #[test]
-    fn build_forwarder_app_summaries_aggregates_per_app() {
-        let status = mock_forwarder_status();
-        let summaries = build_forwarder_app_summaries(&status);
-        assert_eq!(summaries.len(), 2);
-
-        let codex = summaries
-            .iter()
-            .find(|s| s.app_key == "codex")
-            .expect("codex summary");
-        assert_eq!(codex.upload_bytes, 1200);
-        assert_eq!(codex.download_bytes, 3400);
-        assert_eq!(codex.output_tokens, Some(50));
-        assert_eq!(codex.input_tokens, Some(100));
-
-        let claude = summaries
-            .iter()
-            .find(|s| s.app_key == "claude")
-            .expect("claude summary");
-        assert_eq!(claude.upload_bytes, 100 * 1024);
-        assert_eq!(claude.download_bytes, 4500 * 1024);
-        assert_eq!(claude.output_tokens, Some(1_420));
-        assert_eq!(claude.input_tokens, Some(25_600));
-    }
-
-    #[test]
-    fn app_lines_follow_expected_layout() {
-        let status = mock_forwarder_status();
-        let summaries = build_forwarder_app_summaries(&status);
-        let claude = summaries
-            .iter()
-            .find(|s| s.app_key == "claude")
-            .expect("claude summary");
-
-        let out = app_out_line(claude);
-        let input = app_in_line(claude);
-        assert_eq!(out, "     OUT: 100KB  1.42K TK");
-        assert_eq!(input, "     IN: 4.4MB  2.56W TK");
-    }
-
-    #[test]
-    fn build_forwarder_app_summaries_skips_when_not_running() {
-        let mut status = mock_forwarder_status();
-        status.running = false;
-        assert!(build_forwarder_app_summaries(&status).is_empty());
-    }
-
-    #[test]
-    fn handle_forwarder_info_event_swallow_clicks() {
-        assert!(handle_forwarder_info_event("forwarder_info_app_0"));
-        assert!(handle_forwarder_info_event("forwarder_info_out_2"));
-        assert!(!handle_forwarder_info_event("codex_provider_1"));
     }
 }
