@@ -154,7 +154,9 @@ describe("ForwarderStatusPopover", () => {
         "http://localhost:56101 -> https://semantic.invalid:8443",
       ),
     ).toBeInTheDocument();
-    expect(await screen.findByText(/活跃 IDE/)).toBeInTheDocument();
+    expect(await screen.findByText("Codex / provider-a")).toBeInTheDocument();
+    expect(screen.queryByText(/活跃 IDE|Active IDEs/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/实时带宽|Realtime Bandwidth/)).not.toBeInTheDocument();
     expect((await screen.findAllByText(/Token/)).length).toBeGreaterThan(0);
 
     fireEvent.click(screen.getByTitle("复制此链路"));

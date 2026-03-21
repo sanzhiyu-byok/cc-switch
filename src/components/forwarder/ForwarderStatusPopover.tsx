@@ -102,12 +102,6 @@ export default function ForwarderStatusPopover() {
       },
     [data],
   );
-  const activeAppsLabel = useMemo(() => {
-    if (status.activeApps.length === 0) {
-      return t("forwarder.none", { defaultValue: "无" });
-    }
-    return status.activeApps.map((app) => displayAppName(app)).join(", ");
-  }, [status.activeApps, t]);
 
   const copyAllChains = async () => {
     const text = status.routes.map((route) => route.chain).join("\n");
@@ -266,33 +260,6 @@ export default function ForwarderStatusPopover() {
             >
               <Copy className="h-3.5 w-3.5" />
             </Button>
-          </div>
-        </div>
-
-        <div className="mt-2 rounded-md border px-2 py-1.5 text-[11px] text-muted-foreground">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <span>
-              {t("forwarder.activeApps", { defaultValue: "活跃 IDE" })}:{" "}
-              {activeAppsLabel}
-            </span>
-            <span>
-              {t("forwarder.upload", { defaultValue: "上行" })}:{" "}
-              {formatBytes(status.totalUploadBytes)}
-            </span>
-            <span>
-              {t("forwarder.download", { defaultValue: "下行" })}:{" "}
-              {formatBytes(status.totalDownloadBytes)}
-            </span>
-          </div>
-          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
-            <span>
-              {t("forwarder.realtimeBandwidth", { defaultValue: "实时带宽" })}:
-              ↑{formatBps(status.uploadBps)} ↓{formatBps(status.downloadBps)}
-            </span>
-            <span>
-              {t("forwarder.token", { defaultValue: "Token" })}:{" "}
-              {formatTokenStatus(status.tokenStatus, status.tokenUsage, t)}
-            </span>
           </div>
         </div>
 
