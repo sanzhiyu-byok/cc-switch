@@ -9,6 +9,11 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { useForwarderStatus, useRefreshForwarderRoutes } from "@/lib/query";
+import type {
+  ForwarderStatus,
+  ForwarderTokenStatus,
+  ForwarderTokenUsage,
+} from "@/types/forwarder";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { cn } from "@/lib/utils";
 
@@ -29,20 +34,80 @@ async function writeClipboard(text: string): Promise<void> {
   document.body.removeChild(textarea);
 }
 
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let value = bytes;
+  let idx = 0;
+  while (value >= 1024 && idx < units.length - 1) {
+    value /= 1024;
+    idx += 1;
+  }
+  return `${value >= 10 || idx === 0 ? value.toFixed(0) : value.toFixed(1)} ${units[idx]}`;
+}
+
+function formatBps(bytesPerSecond: number): string {
+  return `${formatBytes(bytesPerSecond)}/s`;
+}
+
+function formatTokenUsage(usage: ForwarderTokenUsage | null): string {
+  if (!usage) return "-";
+  return `in ${usage.inputTokens} / out ${usage.outputTokens}`;
+}
+
+function formatTokenStatus(
+  tokenStatus: ForwarderTokenStatus,
+  usage: ForwarderTokenUsage | null,
+  t: (key: string, options?: Record<string, unknown>) => string,
+): string {
+  if (tokenStatus === "unknown") {
+    return t("forwarder.tokenUnknown", { defaultValue: "未知" });
+  }
+  if (tokenStatus === "partial") {
+    return `${formatTokenUsage(usage)} (${t("forwarder.tokenPartial", { defaultValue: "部分可用" })})`;
+  }
+  return formatTokenUsage(usage);
+}
+
+function displayAppName(appType: string): string {
+  const normalized = appType.toLowerCase();
+  if (normalized === "claude") return "Claude";
+  if (normalized === "codex") return "Codex";
+  if (normalized === "gemini") return "Gemini";
+  if (normalized === "opencode") return "OpenCode";
+  if (normalized === "openclaw") return "OpenClaw";
+  return appType;
+}
+
 export default function ForwarderStatusPopover() {
   const { t } = useTranslation();
   const { data, isLoading, isFetching, refetch } = useForwarderStatus();
   const refreshRoutes = useRefreshForwarderRoutes();
 
-  const status = useMemo(
+  const status = useMemo<ForwarderStatus>(
     () =>
       data ?? {
         running: false,
         routeCount: 0,
         routes: [],
+        activeApps: [],
+        totalRequestCount: 0,
+        totalUploadBytes: 0,
+        totalDownloadBytes: 0,
+        uploadBps: 0,
+        downloadBps: 0,
+        startedAtMs: null,
+        tokenStatus: "unknown",
+        tokenUsage: null,
       },
     [data],
   );
+  const activeAppsLabel = useMemo(() => {
+    if (status.activeApps.length === 0) {
+      return t("forwarder.none", { defaultValue: "无" });
+    }
+    return status.activeApps.map((app) => displayAppName(app)).join(", ");
+  }, [status.activeApps, t]);
 
   const copyAllChains = async () => {
     const text = status.routes.map((route) => route.chain).join("\n");
@@ -155,6 +220,11 @@ export default function ForwarderStatusPopover() {
                 count: status.routeCount,
               })}
             </div>
+            <div className="text-[11px] text-muted-foreground">
+              {t("forwarder.statsPeriod", {
+                defaultValue: "统计周期：自本次转发器启动以来",
+              })}
+            </div>
           </div>
           <div className="flex items-center gap-1">
             <Button
@@ -199,6 +269,33 @@ export default function ForwarderStatusPopover() {
           </div>
         </div>
 
+        <div className="mt-2 rounded-md border px-2 py-1.5 text-[11px] text-muted-foreground">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span>
+              {t("forwarder.activeApps", { defaultValue: "活跃 IDE" })}:{" "}
+              {activeAppsLabel}
+            </span>
+            <span>
+              {t("forwarder.upload", { defaultValue: "上行" })}:{" "}
+              {formatBytes(status.totalUploadBytes)}
+            </span>
+            <span>
+              {t("forwarder.download", { defaultValue: "下行" })}:{" "}
+              {formatBytes(status.totalDownloadBytes)}
+            </span>
+          </div>
+          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span>
+              {t("forwarder.realtimeBandwidth", { defaultValue: "实时带宽" })}:
+              ↑{formatBps(status.uploadBps)} ↓{formatBps(status.downloadBps)}
+            </span>
+            <span>
+              {t("forwarder.token", { defaultValue: "Token" })}:{" "}
+              {formatTokenStatus(status.tokenStatus, status.tokenUsage, t)}
+            </span>
+          </div>
+        </div>
+
         <div className="mt-3 max-h-64 overflow-auto space-y-2 pr-1">
           {status.routes.length === 0 ? (
             <div className="rounded-md border border-dashed p-3 text-xs text-muted-foreground">
@@ -229,7 +326,28 @@ export default function ForwarderStatusPopover() {
                   </Button>
                 </div>
                 <div className="mt-1 text-[11px] text-muted-foreground">
-                  {route.appType} / {route.providerId} /{" "}
+                  {displayAppName(route.appType)} / {route.providerId}
+                </div>
+                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
+                  <span>
+                    {t("forwarder.upload", { defaultValue: "上行" })}:{" "}
+                    {formatBytes(route.totalUploadBytes)}
+                  </span>
+                  <span>
+                    {t("forwarder.download", { defaultValue: "下行" })}:{" "}
+                    {formatBytes(route.totalDownloadBytes)}
+                  </span>
+                  <span>
+                    {t("forwarder.realtime", { defaultValue: "实时" })}: ↑
+                    {formatBps(route.uploadBps)} ↓{formatBps(route.downloadBps)}
+                  </span>
+                </div>
+                <div className="mt-1 text-[11px] text-muted-foreground">
+                  {t("forwarder.token", { defaultValue: "Token" })}:{" "}
+                  {formatTokenStatus(route.tokenStatus, route.tokenUsage, t)}
+                </div>
+                <div className="mt-1 text-[11px] text-muted-foreground">
+                  {t("forwarder.overrideTarget", { defaultValue: "覆写目标" })}:{" "}
                   {route.connectionOverride}
                 </div>
               </div>

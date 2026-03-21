@@ -48,6 +48,20 @@ describe("ForwarderStatusPopover", () => {
         return Promise.resolve({
           running: true,
           routeCount: 1,
+          activeApps: ["codex"],
+          totalRequestCount: 2,
+          totalUploadBytes: 2048,
+          totalDownloadBytes: 4096,
+          uploadBps: 128,
+          downloadBps: 256,
+          startedAtMs: Date.now() - 1000,
+          tokenStatus: "available",
+          tokenUsage: {
+            inputTokens: 120,
+            outputTokens: 80,
+            cacheReadTokens: 20,
+            cacheCreationTokens: 0,
+          },
           routes: [
             {
               appType: "codex",
@@ -57,6 +71,20 @@ describe("ForwarderStatusPopover", () => {
               upstreamBaseUrl: "https://semantic.invalid:8443",
               connectionOverride: "1.2.3.4:12345",
               chain: "http://localhost:56101 -> https://semantic.invalid:8443",
+              requestCount: 2,
+              totalUploadBytes: 2048,
+              totalDownloadBytes: 4096,
+              uploadBps: 128,
+              downloadBps: 256,
+              startedAtMs: Date.now() - 1000,
+              lastActiveAtMs: Date.now(),
+              tokenStatus: "available",
+              tokenUsage: {
+                inputTokens: 120,
+                outputTokens: 80,
+                cacheReadTokens: 20,
+                cacheCreationTokens: 0,
+              },
             },
           ],
         });
@@ -66,6 +94,20 @@ describe("ForwarderStatusPopover", () => {
         return Promise.resolve({
           running: true,
           routeCount: 1,
+          activeApps: ["codex"],
+          totalRequestCount: 2,
+          totalUploadBytes: 2048,
+          totalDownloadBytes: 4096,
+          uploadBps: 128,
+          downloadBps: 256,
+          startedAtMs: Date.now() - 1000,
+          tokenStatus: "available",
+          tokenUsage: {
+            inputTokens: 120,
+            outputTokens: 80,
+            cacheReadTokens: 20,
+            cacheCreationTokens: 0,
+          },
           routes: [
             {
               appType: "codex",
@@ -75,6 +117,20 @@ describe("ForwarderStatusPopover", () => {
               upstreamBaseUrl: "https://semantic.invalid:8443",
               connectionOverride: "1.2.3.4:12345",
               chain: "http://localhost:56101 -> https://semantic.invalid:8443",
+              requestCount: 2,
+              totalUploadBytes: 2048,
+              totalDownloadBytes: 4096,
+              uploadBps: 128,
+              downloadBps: 256,
+              startedAtMs: Date.now() - 1000,
+              lastActiveAtMs: Date.now(),
+              tokenStatus: "available",
+              tokenUsage: {
+                inputTokens: 120,
+                outputTokens: 80,
+                cacheReadTokens: 20,
+                cacheCreationTokens: 0,
+              },
             },
           ],
         });
@@ -98,6 +154,8 @@ describe("ForwarderStatusPopover", () => {
         "http://localhost:56101 -> https://semantic.invalid:8443",
       ),
     ).toBeInTheDocument();
+    expect(await screen.findByText(/活跃 IDE/)).toBeInTheDocument();
+    expect((await screen.findAllByText(/Token/)).length).toBeGreaterThan(0);
 
     fireEvent.click(screen.getByTitle("复制此链路"));
     await waitFor(() => {
@@ -110,5 +168,72 @@ describe("ForwarderStatusPopover", () => {
     await waitFor(() => {
       expect(invokeMock).toHaveBeenCalledWith("refresh_forwarder_routes");
     });
+  });
+
+  it("shows unknown token state when usage is unavailable", async () => {
+    invokeMock.mockImplementation((command: string) => {
+      if (command === "get_forwarder_status") {
+        return Promise.resolve({
+          running: true,
+          routeCount: 1,
+          activeApps: ["claude"],
+          totalRequestCount: 1,
+          totalUploadBytes: 100,
+          totalDownloadBytes: 200,
+          uploadBps: 0,
+          downloadBps: 0,
+          startedAtMs: Date.now() - 1000,
+          tokenStatus: "unknown",
+          tokenUsage: null,
+          routes: [
+            {
+              appType: "claude",
+              providerId: "provider-b",
+              localPort: 56102,
+              localUrl: "http://localhost:56102",
+              upstreamBaseUrl: "https://api.anthropic.com",
+              connectionOverride: "1.2.3.4:443",
+              chain: "http://localhost:56102 -> https://api.anthropic.com",
+              requestCount: 1,
+              totalUploadBytes: 100,
+              totalDownloadBytes: 200,
+              uploadBps: 0,
+              downloadBps: 0,
+              startedAtMs: Date.now() - 1000,
+              lastActiveAtMs: Date.now(),
+              tokenStatus: "unknown",
+              tokenUsage: null,
+            },
+          ],
+        });
+      }
+      if (command === "refresh_forwarder_routes") {
+        return Promise.resolve({
+          running: true,
+          routeCount: 1,
+          activeApps: ["claude"],
+          totalRequestCount: 1,
+          totalUploadBytes: 100,
+          totalDownloadBytes: 200,
+          uploadBps: 0,
+          downloadBps: 0,
+          startedAtMs: Date.now() - 1000,
+          tokenStatus: "unknown",
+          tokenUsage: null,
+          routes: [],
+        });
+      }
+      return Promise.resolve(null);
+    });
+
+    renderWithQueryClient();
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith("get_forwarder_status");
+    });
+    fireEvent.click(screen.getByTitle("本地转发器"));
+
+    expect((await screen.findAllByText(/未知|Unknown/)).length).toBeGreaterThan(
+      0,
+    );
   });
 });

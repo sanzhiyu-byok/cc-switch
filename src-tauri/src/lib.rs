@@ -55,12 +55,36 @@ pub use store::AppState;
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{SystemTime, UNIX_EPOCH};
 #[cfg(target_os = "macos")]
 use tauri::image::Image;
 use tauri::tray::{TrayIconBuilder, TrayIconEvent};
 use tauri::RunEvent;
 use tauri::{Emitter, Manager};
+
+const TRAY_REFRESH_THROTTLE_MS: i64 = 1200;
+
+fn now_epoch_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+fn should_refresh_tray_menu() -> bool {
+    static LAST_REFRESH_MS: OnceLock<Mutex<i64>> = OnceLock::new();
+    let mut last = LAST_REFRESH_MS
+        .get_or_init(|| Mutex::new(0))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let now = now_epoch_ms();
+    if now - *last < TRAY_REFRESH_THROTTLE_MS {
+        return false;
+    }
+    *last = now;
+    true
+}
 
 fn redact_url_for_log(url_str: &str) -> String {
     match url::Url::parse(url_str) {
@@ -160,6 +184,9 @@ async fn update_tray_menu(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
 ) -> Result<bool, String> {
+    if !should_refresh_tray_menu() {
+        return Ok(true);
+    }
     match tray::create_tray_menu(&app, state.inner()) {
         Ok(new_menu) => {
             if let Some(tray) = app.tray_by_id("main") {
@@ -673,6 +700,7 @@ pub fn run() {
             );
             // 将同一个实例注入到全局状态，避免重复创建导致的不一致
             app.manage(app_state);
+            crate::tray::start_forwarder_tray_updater(app.handle().clone());
 
             // 从数据库加载日志配置并应用
             {
