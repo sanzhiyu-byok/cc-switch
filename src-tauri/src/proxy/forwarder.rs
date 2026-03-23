@@ -881,7 +881,7 @@ impl RequestForwarder {
         // 处理 anthropic-beta Header（仅 Claude）
         // 关键：确保包含 claude-code-20250219 标记，这是上游服务验证请求来源的依据
         // 如果客户端发送的 beta 标记中没有包含 claude-code-20250219，需要补充
-        if adapter.name() == "Claude" {
+        if adapter.name() == "Claude" && uses_anthropic_protocol(provider) {
             const CLAUDE_CODE_BETA: &str = "claude-code-20250219";
             let beta_value = if let Some(beta) = headers.get("anthropic-beta") {
                 if let Ok(beta_str) = beta.to_str() {
@@ -977,7 +977,7 @@ impl RequestForwarder {
 
         // anthropic-version 统一处理（仅 Claude）：优先使用客户端的版本号，否则使用默认值
         // 注意：只设置一次，避免重复
-        if adapter.name() == "Claude" {
+        if adapter.name() == "Claude" && uses_anthropic_protocol(provider) {
             let version_str = headers
                 .get("anthropic-version")
                 .and_then(|v| v.to_str().ok())
