@@ -12,6 +12,7 @@ interface EndpointCandidate {
 
 interface GeminiFormFieldsProps {
   providerId?: string;
+  connectionOverride?: string;
   // API Key
   shouldShowApiKey: boolean;
   apiKey: string;
@@ -43,6 +44,7 @@ interface GeminiFormFieldsProps {
 
 export function GeminiFormFields({
   providerId,
+  connectionOverride,
   shouldShowApiKey,
   apiKey,
   onApiKeyChange,
@@ -141,6 +143,7 @@ export function GeminiFormFields({
         <EndpointSpeedTest
           appId="gemini"
           providerId={providerId}
+          connectionOverride={connectionOverride}
           value={baseUrl}
           onChange={onBaseUrlChange}
           initialEndpoints={speedTestEndpoints}

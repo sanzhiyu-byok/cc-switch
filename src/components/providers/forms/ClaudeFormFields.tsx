@@ -46,6 +46,7 @@ interface EndpointCandidate {
 
 interface ClaudeFormFieldsProps {
   providerId?: string;
+  connectionOverride?: string;
   // API Key
   shouldShowApiKey: boolean;
   apiKey: string;
@@ -112,6 +113,7 @@ interface ClaudeFormFieldsProps {
 
 export function ClaudeFormFields({
   providerId,
+  connectionOverride,
   shouldShowApiKey,
   apiKey,
   onApiKeyChange,
@@ -387,6 +389,7 @@ export function ClaudeFormFields({
         <EndpointSpeedTest
           appId="claude"
           providerId={providerId}
+          connectionOverride={connectionOverride}
           value={baseUrl}
           onChange={onBaseUrlChange}
           initialEndpoints={speedTestEndpoints}
